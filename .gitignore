@@ -1,0 +1,28 @@
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual environments
+.venv/
+venv/
+
+# Environment variables
+.env
+
+# IDE
+.vscode/
+.idea/
+
+# Model and vector database files
+models/
+vectorstore/
+chroma_db/
+
+# Uploaded documents
+data/
+
+# Temporary files
+*.log
+*.tmp
