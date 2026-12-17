@@ -1,9 +1,11 @@
 
 from pathlib import Path
 from uuid import uuid4
-
+from backend.text_splitter import split_documents
+from backend.vector_store import add_documents
 from fastapi import FastAPI, UploadFile, File, HTTPException
-
+from pydantic import BaseModel
+from backend.rag_chain import answer_question
 from backend.pdf_loader import load_pdf
 
 
@@ -12,11 +14,12 @@ app = FastAPI(
     description="Document Intelligence Platform",
     version="1.0.0"
 )
-
+class QuestionRequest(BaseModel):
+    question: str
 UPLOAD_DIR = Path("data/uploads")
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
-MAX_FILE_SIZE = 50* 1024 * 1024  # 10 MB
+MAX_FILE_SIZE = 50* 1024 * 1024  # 50 MB
 
 
 @app.get("/")
@@ -55,8 +58,14 @@ async def upload_pdf(file: UploadFile = File(...)):
         # Save PDF
         file_path.write_bytes(contents)
 
-        # Extract page-wise content
+       # Step 1: Extract page-wise content
         documents = load_pdf(str(file_path))
+
+        # Step 2: Split documents into smaller chunks
+        chunks = split_documents(documents)
+
+        # Step 3: Generate embeddings and store chunks in ChromaDB
+        add_documents(chunks)
 
         # Prepare response
         pages = []
@@ -71,6 +80,7 @@ async def upload_pdf(file: UploadFile = File(...)):
             "message": "PDF uploaded and processed successfully.",
             "filename": file.filename,
             "total_pages": len(pages),
+            "total_chunks": len(chunks),
             "pages": pages
         }
 
@@ -85,3 +95,28 @@ async def upload_pdf(file: UploadFile = File(...)):
 
     finally:
         await file.close()
+@app.post("/ask")
+def ask_question(request: QuestionRequest):
+
+    question = request.question.strip()
+
+    if not question:
+        raise HTTPException(
+            status_code=400,
+            detail="Question cannot be empty."
+        )
+
+    try:
+        result = answer_question(question)
+
+        return {
+            "question": question,
+            "answer": result["answer"],
+            "sources": result["sources"]
+        }
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error generating answer: {str(error)}"
+        )
