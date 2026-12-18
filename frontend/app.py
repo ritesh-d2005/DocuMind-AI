@@ -2,7 +2,6 @@
 import streamlit as st
 import requests
 
-
 # Page configuration
 st.set_page_config(
     page_title="DocuMind AI",
@@ -10,40 +9,40 @@ st.set_page_config(
     layout="wide"
 )
 
-API_URL = "http://127.0.0.1:8000/upload"
+# Backend API URLs
+UPLOAD_URL = "http://127.0.0.1:8000/upload"
+ASK_URL = "http://127.0.0.1:8000/ask"
 
+# Initialize conversation history
+if "messages" not in st.session_state:
+    st.session_state.messages = []
 
 # Application heading
 st.title("📚 DocuMind AI")
-st.subheader("Your AI-powered document intelligence platform")
+st.subheader("Your intelligent document assistant")
 
-st.write(
-    "Upload a PDF document and let DocuMind AI extract "
-    "and display its content."
-)
+# ---------------------------------
+# PDF Upload Section
+# ---------------------------------
 
-st.divider()
+st.header("Upload your document")
 
-
-# PDF upload section
 uploaded_file = st.file_uploader(
-    "Choose a PDF document",
+    "Choose a PDF file",
     type=["pdf"]
 )
 
+if st.button("Upload PDF"):
 
-# Process button
-if uploaded_file is not None:
+    if uploaded_file is None:
+        st.warning("Please upload a PDF first.")
 
-    st.success(f"Selected file: {uploaded_file.name}")
+    else:
+        with st.spinner("Uploading and processing PDF..."):
 
-    if st.button("Upload and Extract Text", type="primary"):
-
-        try:
-            with st.spinner("Uploading and processing your PDF..."):
-
+            try:
                 response = requests.post(
-                    API_URL,
+                    UPLOAD_URL,
                     files={
                         "file": (
                             uploaded_file.name,
@@ -54,54 +53,94 @@ if uploaded_file is not None:
                     timeout=180
                 )
 
-            # Handle backend errors
-            if response.status_code != 200:
-                try:
-                    error_data = response.json()
-                    error_message = error_data.get(
-                        "detail", "Something went wrong."
-                    )
-                except ValueError:
-                    error_message = response.text
+                if response.status_code == 200:
 
-                st.error(f"Backend error: {error_message}")
+                    result = response.json()
 
-            else:
+                    st.success(result["message"])
+
+                    st.write("Filename:", result["filename"])
+                    st.write("Total Pages:", result["total_pages"])
+                    st.write("Total Chunks:", result["total_chunks"])
+
+                    # Clear old conversation after a new upload
+                    st.session_state.messages = []
+
+                else:
+                    st.error(response.json().get("detail", "Upload failed."))
+
+            except requests.exceptions.RequestException as error:
+                st.error(f"Backend connection error: {error}")
+
+# ---------------------------------
+# Chat Section
+# ---------------------------------
+
+st.divider()
+
+st.header("Chat with your document")
+
+# Display previous conversation
+for message in st.session_state.messages:
+
+    with st.chat_message(message["role"]):
+        st.markdown(message["content"])
+
+        if message["role"] == "assistant" and "sources" in message:
+            st.caption(
+                "Sources: Pages " +
+                ", ".join(map(str, message["sources"]))
+            )
+
+# Accept new question
+question = st.chat_input("Ask something about your PDF...")
+
+if question:
+
+    # Store user question
+    st.session_state.messages.append({
+        "role": "user",
+        "content": question
+    })
+
+    with st.chat_message("user"):
+        st.markdown(question)
+
+    # Generate assistant response
+    with st.chat_message("assistant"):
+
+        with st.spinner("Thinking..."):
+
+            try:
+                response = requests.post(
+                    ASK_URL,
+                    json={"question": question},
+                    timeout=180
+                )
+
+                response.raise_for_status()
+
                 result = response.json()
 
-                st.success(result["message"])
+                answer = result["answer"]
+                sources = result["sources"]
 
-                # Display document information
-                st.subheader("Document Information")
+                st.markdown(answer)
 
-                col1, col2 = st.columns(2)
+                st.caption(
+                    "Sources: Pages " +
+                    ", ".join(map(str, sources))
+                )
 
-                col1.metric("Total Pages", result["total_pages"])
-                col2.write(f"**Filename:** {result['filename']}")
+                # Store assistant response and sources
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": answer,
+                    "sources": sources
+                })
 
-                st.divider()
+            except requests.exceptions.RequestException as error:
+                st.error(f"Backend connection error: {error}")
 
-                # Display extracted content page by page
-                st.subheader("Extracted Document Content")
-
-                for page in result["pages"]:
-
-                    with st.expander(
-                        f"Page {page['page_number']}"
-                    ):
-                        st.write(page["text"] or "No text found on this page.")
-
-        except requests.exceptions.ConnectionError:
-            st.error(
-                "Cannot connect to FastAPI. "
-                "Make sure the backend server is running."
-            )
-
-        except requests.exceptions.Timeout:
-            st.error(
-                "The request took too long. "
-                "Try a smaller PDF or increase the timeout."
-            )
-
-        except requests.exceptions.RequestException as error:
-            st.error(f"Request failed: {error}")
+            except (KeyError, ValueError) as error:
+                st.error(f"Unexpected backend response: {error}")
