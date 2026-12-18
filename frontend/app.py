@@ -2,7 +2,10 @@
 import streamlit as st
 import requests
 
-# Page configuration
+# ---------------------------------
+# Page Configuration
+# ---------------------------------
+
 st.set_page_config(
     page_title="DocuMind AI",
     page_icon="📚",
@@ -13,13 +16,22 @@ st.set_page_config(
 UPLOAD_URL = "http://127.0.0.1:8000/upload"
 ASK_URL = "http://127.0.0.1:8000/ask"
 
-# Initialize conversation history
+
+# ---------------------------------
+# Initialize Session State
+# ---------------------------------
+
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-# Application heading
+
+# ---------------------------------
+# Application Heading
+# ---------------------------------
+
 st.title("📚 DocuMind AI")
 st.subheader("Your intelligent document assistant")
+
 
 # ---------------------------------
 # PDF Upload Section
@@ -63,14 +75,20 @@ if st.button("Upload PDF"):
                     st.write("Total Pages:", result["total_pages"])
                     st.write("Total Chunks:", result["total_chunks"])
 
-                    # Clear old conversation after a new upload
+                    # Clear previous conversation after new upload
                     st.session_state.messages = []
 
                 else:
-                    st.error(response.json().get("detail", "Upload failed."))
+                    st.error(
+                        response.json().get(
+                            "detail",
+                            "Upload failed."
+                        )
+                    )
 
             except requests.exceptions.RequestException as error:
                 st.error(f"Backend connection error: {error}")
+
 
 # ---------------------------------
 # Chat Section
@@ -80,41 +98,80 @@ st.divider()
 
 st.header("Chat with your document")
 
+
 # Display previous conversation
 for message in st.session_state.messages:
 
     with st.chat_message(message["role"]):
+
         st.markdown(message["content"])
 
+        # Display source pages for assistant responses
         if message["role"] == "assistant" and "sources" in message:
+
             st.caption(
-                "Sources: Pages " +
-                ", ".join(map(str, message["sources"]))
+                "Sources: Pages "
+                + ", ".join(map(str, message["sources"]))
             )
 
-# Accept new question
+            if "rewritten_question" in message:
+                st.caption(
+                    f"Understood question: {message['rewritten_question']}"
+                )
+
+
+# ---------------------------------
+# Accept New Question
+# ---------------------------------
+
 question = st.chat_input("Ask something about your PDF...")
+
 
 if question:
 
-    # Store user question
+    # Step 1: Capture previous conversation
+    # BEFORE adding the current question
+
+    chat_history = [
+        {
+            "role": message["role"],
+            "content": message["content"]
+        }
+        for message in st.session_state.messages[-6:]
+    ]
+
+
+    # Step 2: Store current user question
+
     st.session_state.messages.append({
         "role": "user",
         "content": question
     })
 
+
     with st.chat_message("user"):
         st.markdown(question)
 
-    # Generate assistant response
+
+    # ---------------------------------
+    # Generate Assistant Response
+    # ---------------------------------
+
     with st.chat_message("assistant"):
 
         with st.spinner("Thinking..."):
 
             try:
+
+                # Step 3: Send question and conversation history
+                # to FastAPI backend
+
                 response = requests.post(
                     ASK_URL,
-                    json={"question": question},
+                    json={
+                        "question": question,
+                        "chat_history": chat_history
+                    },
                     timeout=180
                 )
 
@@ -122,25 +179,46 @@ if question:
 
                 result = response.json()
 
+
+                # Step 4: Extract backend response
+
                 answer = result["answer"]
                 sources = result["sources"]
+                rewritten_question = result["rewritten_question"]
+
+
+                # Step 5: Display answer
 
                 st.markdown(answer)
 
                 st.caption(
-                    "Sources: Pages " +
-                    ", ".join(map(str, sources))
+                    "Sources: Pages "
+                    + ", ".join(map(str, sources))
                 )
 
-                # Store assistant response and sources
+                st.caption(
+                    f"Understood question: {rewritten_question}"
+                )
+
+
+                # Step 6: Store assistant response
+
                 st.session_state.messages.append({
                     "role": "assistant",
                     "content": answer,
-                    "sources": sources
+                    "sources": sources,
+                    "rewritten_question": rewritten_question
                 })
 
+
             except requests.exceptions.RequestException as error:
-                st.error(f"Backend connection error: {error}")
+
+                st.error(
+                    f"Backend connection error: {error}"
+                )
 
             except (KeyError, ValueError) as error:
-                st.error(f"Unexpected backend response: {error}")
+
+                st.error(
+                    f"Unexpected backend response: {error}"
+                )

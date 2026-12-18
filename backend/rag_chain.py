@@ -2,14 +2,10 @@
 from backend.retriever import retrieve_documents
 from backend.llm import get_llm
 from backend.prompt import rag_prompt
+from backend.question_rewriter import rewrite_question
 
 
 def format_context(documents):
-    """
-    Convert retrieved documents into a single context string.
-    Include page numbers for source references.
-    """
-
     context_parts = []
 
     for doc in documents:
@@ -22,36 +18,43 @@ def format_context(documents):
     return "\n\n".join(context_parts)
 
 
-def answer_question(question: str):
-    """
-    Retrieve relevant chunks and generate an answer using the LLM.
-    """
+def answer_question(question: str, chat_history: list = None):
 
-    # Step 1: Retrieve relevant document chunks
-    relevant_documents = retrieve_documents(question, k=4)
+    if chat_history is None:
+        chat_history = []
+
+    # Step 1: Convert follow-up into standalone question
+    standalone_question = rewrite_question(
+        question,
+        chat_history
+    )
+
+    # Step 2: Retrieve chunks using rewritten question
+    relevant_documents = retrieve_documents(
+        standalone_question,
+        k=6
+    )
 
     if not relevant_documents:
         return {
             "answer": "No relevant information was found in the uploaded documents.",
-            "sources": []
+            "sources": [],
+            "rewritten_question": standalone_question
         }
 
-    # Step 2: Convert retrieved chunks into context
+    # Step 3: Prepare context
     context = format_context(relevant_documents)
 
-    # Step 3: Create the prompt
+    # Step 4: Prepare RAG prompt
     formatted_prompt = rag_prompt.format_messages(
         context=context,
-        question=question
+        question=standalone_question
     )
 
-    # Step 4: Initialize the LLM
+    # Step 5: Generate answer
     llm = get_llm()
-
-    # Step 5: Generate the answer
     response = llm.invoke(formatted_prompt)
 
-    # Step 6: Extract source page numbers
     source_pages = sorted({
         doc.metadata.get("page", 0) + 1
         for doc in relevant_documents
@@ -59,5 +62,6 @@ def answer_question(question: str):
 
     return {
         "answer": response.content,
-        "sources": source_pages
+        "sources": source_pages,
+        "rewritten_question": standalone_question
     }

@@ -7,15 +7,23 @@ from fastapi import FastAPI, UploadFile, File, HTTPException
 from pydantic import BaseModel
 from backend.rag_chain import answer_question
 from backend.pdf_loader import load_pdf
-
+from typing import Literal
+from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 app = FastAPI(
     title="DocuMind AI",
     description="Document Intelligence Platform",
     version="1.0.0"
 )
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
 class QuestionRequest(BaseModel):
     question: str
+    chat_history: list[ChatMessage] = Field(default_factory=list)
 UPLOAD_DIR = Path("data/uploads")
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -106,11 +114,20 @@ def ask_question(request: QuestionRequest):
             detail="Question cannot be empty."
         )
 
+    chat_history = [
+        message.model_dump()
+        for message in request.chat_history[-6:]
+    ]
+
     try:
-        result = answer_question(question)
+        result = answer_question(
+            question,
+            chat_history
+        )
 
         return {
             "question": question,
+            "rewritten_question": result["rewritten_question"],
             "answer": result["answer"],
             "sources": result["sources"]
         }
