@@ -2,223 +2,254 @@
 import streamlit as st
 import requests
 
-# ---------------------------------
-# Page Configuration
-# ---------------------------------
-
 st.set_page_config(
     page_title="DocuMind AI",
     page_icon="📚",
     layout="wide"
 )
 
-# Backend API URLs
 UPLOAD_URL = "http://127.0.0.1:8000/upload"
 ASK_URL = "http://127.0.0.1:8000/ask"
 
 
-# ---------------------------------
-# Initialize Session State
-# ---------------------------------
+# Initialize session state
+if "documents" not in st.session_state:
+    st.session_state.documents = {}
 
-if "messages" not in st.session_state:
-    st.session_state.messages = []
+if "chat_histories" not in st.session_state:
+    st.session_state.chat_histories = {}
 
-
-# ---------------------------------
-# Application Heading
-# ---------------------------------
 
 st.title("📚 DocuMind AI")
 st.subheader("Your intelligent document assistant")
 
 
-# ---------------------------------
+# -------------------------------
 # PDF Upload Section
-# ---------------------------------
+# -------------------------------
 
-st.header("Upload your document")
+st.header("Upload Documents")
 
-uploaded_file = st.file_uploader(
-    "Choose a PDF file",
-    type=["pdf"]
+uploaded_files = st.file_uploader(
+    "Choose PDF files",
+    type=["pdf"],
+    accept_multiple_files=True
 )
 
-if st.button("Upload PDF"):
+if st.button("Upload PDFs"):
 
-    if uploaded_file is None:
-        st.warning("Please upload a PDF first.")
+    if not uploaded_files:
+        st.warning("Please select at least one PDF.")
 
     else:
-        with st.spinner("Uploading and processing PDF..."):
 
-            try:
-                response = requests.post(
-                    UPLOAD_URL,
-                    files={
-                        "file": (
-                            uploaded_file.name,
-                            uploaded_file.getvalue(),
-                            "application/pdf"
-                        )
-                    },
-                    timeout=180
-                )
+        for uploaded_file in uploaded_files:
 
-                if response.status_code == 200:
+            with st.spinner(f"Processing {uploaded_file.name}..."):
+
+                try:
+                    response = requests.post(
+                        UPLOAD_URL,
+                        files={
+                            "file": (
+                                uploaded_file.name,
+                                uploaded_file.getvalue(),
+                                "application/pdf"
+                            )
+                        },
+                        timeout=300
+                    )
+
+                    response.raise_for_status()
 
                     result = response.json()
 
-                    st.success(result["message"])
+                    document_id = result["document_id"]
 
-                    st.write("Filename:", result["filename"])
-                    st.write("Total Pages:", result["total_pages"])
-                    st.write("Total Chunks:", result["total_chunks"])
+                    st.session_state.documents[document_id] = {
+                        "document_id": document_id,
+                        "filename": result["filename"],
+                        "total_pages": result["total_pages"],
+                        "total_chunks": result["total_chunks"]
+                    }
 
-                    # Clear previous conversation after new upload
-                    st.session_state.messages = []
+                    st.session_state.chat_histories[document_id] = []
 
-                else:
-                    st.error(
-                        response.json().get(
-                            "detail",
-                            "Upload failed."
-                        )
+                    st.success(
+                        f"{uploaded_file.name} uploaded successfully!"
                     )
 
-            except requests.exceptions.RequestException as error:
-                st.error(f"Backend connection error: {error}")
+                except requests.exceptions.RequestException as error:
+                    st.error(
+                        f"Error uploading {uploaded_file.name}: {error}"
+                    )
 
+                except (KeyError, ValueError) as error:
+                    st.error(
+                        f"Unexpected response for {uploaded_file.name}: {error}"
+                    )
 
-# ---------------------------------
-# Chat Section
-# ---------------------------------
 
 st.divider()
 
-st.header("Chat with your document")
+
+# -------------------------------
+# Uploaded Documents Section
+# -------------------------------
+
+st.header("Your Documents")
+
+if st.session_state.documents:
+
+    for document in st.session_state.documents.values():
+
+        st.write(f"📄 **{document['filename']}**")
+        st.caption(
+            f"Pages: {document['total_pages']} | "
+            f"Chunks: {document['total_chunks']}"
+        )
+
+else:
+    st.info("No documents uploaded yet.")
 
 
-# Display previous conversation
-for message in st.session_state.messages:
-
-    with st.chat_message(message["role"]):
-
-        st.markdown(message["content"])
-
-        # Display source pages for assistant responses
-        if message["role"] == "assistant" and "sources" in message:
-
-            st.caption(
-                "Sources: Pages "
-                + ", ".join(map(str, message["sources"]))
-            )
-
-            if "rewritten_question" in message:
-                st.caption(
-                    f"Understood question: {message['rewritten_question']}"
-                )
+st.divider()
 
 
-# ---------------------------------
-# Accept New Question
-# ---------------------------------
+# -------------------------------
+# Document Selection
+# -------------------------------
 
-question = st.chat_input("Ask something about your PDF...")
+st.header("Chat with Your Document")
 
+if st.session_state.documents:
 
-if question:
+    selected_document_id = st.selectbox(
+        "Select a document",
+        options=list(st.session_state.documents.keys()),
+        format_func=lambda document_id: (
+            st.session_state.documents[document_id]["filename"]
+        )
+    )
 
-    # Step 1: Capture previous conversation
-    # BEFORE adding the current question
-
-    chat_history = [
-        {
-            "role": message["role"],
-            "content": message["content"]
-        }
-        for message in st.session_state.messages[-6:]
+    selected_document = st.session_state.documents[
+        selected_document_id
     ]
 
-
-    # Step 2: Store current user question
-
-    st.session_state.messages.append({
-        "role": "user",
-        "content": question
-    })
+    st.caption(
+        f"Selected: {selected_document['filename']}"
+    )
 
 
-    with st.chat_message("user"):
-        st.markdown(question)
+    # -------------------------------
+    # Display Selected Document Chat
+    # -------------------------------
+
+    messages = st.session_state.chat_histories[
+        selected_document_id
+    ]
+
+    for message in messages:
+
+        with st.chat_message(message["role"]):
+
+            st.markdown(message["content"])
+
+            if message["role"] == "assistant":
+
+                if message.get("sources"):
+                    st.caption(
+                        "Sources: Pages "
+                        + ", ".join(map(str, message["sources"]))
+                    )
+
+                if message.get("rewritten_question"):
+                    st.caption(
+                        f"Understood question: "
+                        f"{message['rewritten_question']}"
+                    )
 
 
-    # ---------------------------------
-    # Generate Assistant Response
-    # ---------------------------------
+    # -------------------------------
+    # Ask Question
+    # -------------------------------
 
-    with st.chat_message("assistant"):
+    question = st.chat_input(
+        f"Ask something about {selected_document['filename']}..."
+    )
 
-        with st.spinner("Thinking..."):
+    if question:
 
-            try:
+        chat_history = [
+            {
+                "role": message["role"],
+                "content": message["content"]
+            }
+            for message in messages[-6:]
+        ]
 
-                # Step 3: Send question and conversation history
-                # to FastAPI backend
+        messages.append({
+            "role": "user",
+            "content": question
+        })
 
-                response = requests.post(
-                    ASK_URL,
-                    json={
-                        "question": question,
-                        "chat_history": chat_history
-                    },
-                    timeout=180
-                )
+        with st.chat_message("user"):
+            st.markdown(question)
 
-                response.raise_for_status()
+        with st.chat_message("assistant"):
 
-                result = response.json()
+            with st.spinner("Thinking..."):
 
+                try:
 
-                # Step 4: Extract backend response
+                    response = requests.post(
+                        ASK_URL,
+                        json={
+                            "question": question,
+                            "document_id": selected_document_id,
+                            "chat_history": chat_history
+                        },
+                        timeout=180
+                    )
 
-                answer = result["answer"]
-                sources = result["sources"]
-                rewritten_question = result["rewritten_question"]
+                    response.raise_for_status()
 
+                    result = response.json()
 
-                # Step 5: Display answer
+                    answer = result["answer"]
+                    sources = result["sources"]
+                    rewritten_question = result["rewritten_question"]
 
-                st.markdown(answer)
+                    st.markdown(answer)
 
-                st.caption(
-                    "Sources: Pages "
-                    + ", ".join(map(str, sources))
-                )
+                    st.caption(
+                        "Sources: Pages "
+                        + ", ".join(map(str, sources))
+                    )
 
-                st.caption(
-                    f"Understood question: {rewritten_question}"
-                )
+                    st.caption(
+                        f"Understood question: {rewritten_question}"
+                    )
 
+                    messages.append({
+                        "role": "assistant",
+                        "content": answer,
+                        "sources": sources,
+                        "rewritten_question": rewritten_question
+                    })
 
-                # Step 6: Store assistant response
+                except requests.exceptions.RequestException as error:
 
-                st.session_state.messages.append({
-                    "role": "assistant",
-                    "content": answer,
-                    "sources": sources,
-                    "rewritten_question": rewritten_question
-                })
+                    st.error(
+                        f"Backend connection error: {error}"
+                    )
 
+                except (KeyError, ValueError) as error:
 
-            except requests.exceptions.RequestException as error:
+                    st.error(
+                        f"Unexpected backend response: {error}"
+                    )
 
-                st.error(
-                    f"Backend connection error: {error}"
-                )
+else:
 
-            except (KeyError, ValueError) as error:
-
-                st.error(
-                    f"Unexpected backend response: {error}"
-                )
+    st.info("Upload a PDF to start chatting with your documents.")

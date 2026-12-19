@@ -18,26 +18,33 @@ def format_context(documents):
     return "\n\n".join(context_parts)
 
 
-def answer_question(question: str, chat_history: list = None):
+def answer_question(
+    question: str,
+    chat_history: list = None,
+    document_id: str = None
+):
+    if not document_id:
+        raise ValueError("A document ID is required.")
 
     if chat_history is None:
         chat_history = []
 
-    # Step 1: Convert follow-up into standalone question
+    # Step 1: Rewrite the follow-up question
     standalone_question = rewrite_question(
         question,
         chat_history
     )
 
-    # Step 2: Retrieve chunks using rewritten question
+    # Step 2: Retrieve chunks only from the selected PDF
     relevant_documents = retrieve_documents(
-        standalone_question,
+        query=standalone_question,
+        document_id=document_id,
         k=6
     )
 
     if not relevant_documents:
         return {
-            "answer": "No relevant information was found in the uploaded documents.",
+            "answer": "No relevant information was found in the selected document.",
             "sources": [],
             "rewritten_question": standalone_question
         }

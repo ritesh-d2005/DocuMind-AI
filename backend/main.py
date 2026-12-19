@@ -1,21 +1,29 @@
 
 from pathlib import Path
 from uuid import uuid4
+
+from fastapi import FastAPI, UploadFile, File, HTTPException
+from pydantic import BaseModel, Field
+from typing import Literal
+
+from backend.pdf_loader import load_pdf
 from backend.text_splitter import split_documents
 from backend.vector_store import add_documents
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from pydantic import BaseModel
 from backend.rag_chain import answer_question
-from backend.pdf_loader import load_pdf
-from typing import Literal
-from pydantic import BaseModel
-from pydantic import BaseModel, Field
+
 
 app = FastAPI(
     title="DocuMind AI",
     description="Document Intelligence Platform",
     version="1.0.0"
 )
+
+UPLOAD_DIR = Path("data/uploads")
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+MAX_FILE_SIZE = 50 * 1024 * 1024
+
+
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: str
@@ -23,11 +31,8 @@ class ChatMessage(BaseModel):
 
 class QuestionRequest(BaseModel):
     question: str
+    document_id: str
     chat_history: list[ChatMessage] = Field(default_factory=list)
-UPLOAD_DIR = Path("data/uploads")
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-
-MAX_FILE_SIZE = 50* 1024 * 1024  # 50 MB
 
 
 @app.get("/")
@@ -38,19 +43,19 @@ def home():
 @app.post("/upload")
 async def upload_pdf(file: UploadFile = File(...)):
 
-    # Validate file extension
     if not file.filename or Path(file.filename).suffix.lower() != ".pdf":
         raise HTTPException(
             status_code=400,
             detail="Only PDF files are allowed."
         )
 
-    # Read uploaded file
     contents = await file.read()
 
-    # Validate file size
-    if len(contents) == 0:
-        raise HTTPException(status_code=400, detail="The uploaded file is empty.")
+    if not contents:
+        raise HTTPException(
+            status_code=400,
+            detail="The uploaded file is empty."
+        )
 
     if len(contents) > MAX_FILE_SIZE:
         raise HTTPException(
@@ -58,38 +63,31 @@ async def upload_pdf(file: UploadFile = File(...)):
             detail="File size must not exceed 50 MB."
         )
 
-    # Generate a unique filename
-    saved_filename = f"{uuid4().hex}.pdf"
+    document_id = str(uuid4())
+
+    saved_filename = f"{document_id}.pdf"
     file_path = UPLOAD_DIR / saved_filename
 
     try:
-        # Save PDF
         file_path.write_bytes(contents)
 
-       # Step 1: Extract page-wise content
         documents = load_pdf(str(file_path))
 
-        # Step 2: Split documents into smaller chunks
         chunks = split_documents(documents)
 
-        # Step 3: Generate embeddings and store chunks in ChromaDB
+        # Attach document information to every chunk
+        for chunk in chunks:
+            chunk.metadata["document_id"] = document_id
+            chunk.metadata["document_name"] = file.filename
+
         add_documents(chunks)
-
-        # Prepare response
-        pages = []
-
-        for document in documents:
-            pages.append({
-                "page_number": document.metadata.get("page", 0) + 1,
-                "text": document.page_content
-            })
 
         return {
             "message": "PDF uploaded and processed successfully.",
+            "document_id": document_id,
             "filename": file.filename,
-            "total_pages": len(pages),
-            "total_chunks": len(chunks),
-            "pages": pages
+            "total_pages": len(documents),
+            "total_chunks": len(chunks)
         }
 
     except Exception as error:
@@ -103,6 +101,8 @@ async def upload_pdf(file: UploadFile = File(...)):
 
     finally:
         await file.close()
+
+
 @app.post("/ask")
 def ask_question(request: QuestionRequest):
 
@@ -122,11 +122,13 @@ def ask_question(request: QuestionRequest):
     try:
         result = answer_question(
             question,
-            chat_history
+            chat_history,
+            request.document_id
         )
 
         return {
             "question": question,
+            "document_id": request.document_id,
             "rewritten_question": result["rewritten_question"],
             "answer": result["answer"],
             "sources": result["sources"]
